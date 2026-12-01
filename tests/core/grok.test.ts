@@ -116,6 +116,39 @@ describe("GrokCredentialStore", () => {
     expect(new GrokCredentialStore(home).getCredentials()?.accessToken).toBe("fresh-token");
   });
 
+  test("ignores a Cursor session that expires later than the x.ai one", () => {
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        "https://auth.x.ai::client-id": { key: "xai-token", expires_at: inOneHour() },
+        "cursor::session": { key: "cursor-token", expires_at: "2027-01-15T00:00:00Z" },
+      }),
+    );
+    expect(new GrokCredentialStore(home).getCredentials()?.accessToken).toBe("xai-token");
+  });
+
+  test("a Cursor-only auth.json has no usable credentials", () => {
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({ "cursor::session": { key: "cursor-token", expires_at: "2027-01-15T00:00:00Z" } }),
+    );
+    const store = new GrokCredentialStore(home);
+    expect(store.getCredentials()).toBeNull();
+    expect(store.isAvailable()).toBe(false);
+  });
+
+  test("skips sessions from issuers other than https://auth.x.ai", () => {
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        "https://auth.x.ai::client-id": { key: "xai-token", expires_at: inOneHour() },
+        "https://example.com::id": { key: "other-token", expires_at: "2027-01-15T00:00:00Z" },
+        "https://auth.x.ai.example.com::id": { key: "lookalike-token", expires_at: "2027-01-15T00:00:00Z" },
+      }),
+    );
+    expect(new GrokCredentialStore(home).getCredentials()?.accessToken).toBe("xai-token");
+  });
+
   test("reads the plan display name from the settings cache", () => {
     writeAuth(inOneHour());
     writeSettingsCache("X Premium");

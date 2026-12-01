@@ -470,6 +470,8 @@ export class GrokCredentialStore {
   /** A signed-out grok fails every refresh, so retry at most this often. */
   private static readonly CLI_REFRESH_INTERVAL_MS = 5 * 60_000;
   private static readonly CLI_REFRESH_TIMEOUT_MS = 20_000;
+  /** auth.json key prefix of sign-ins issued by https://auth.x.ai, the only issuer the billing API accepts. */
+  private static readonly XAI_SESSION_PREFIX = "https://auth.x.ai::";
 
   private readonly _home: string;
   private _lastCliRefreshAt = 0;
@@ -553,10 +555,12 @@ export class GrokCredentialStore {
     try {
       if (!existsSync(this.credentialsFile)) return null;
 
-      // auth.json maps "<issuer>::<client_id>" to an OIDC session; prefer the one that expires last.
+      // auth.json maps "<issuer>::<client_id>" to a session. Only x.ai sign-ins work against the
+      // billing API (grok 2.0.6+ also stores e.g. "cursor::session"); prefer the one that expires last.
       const data = JSON.parse(readFileSync(this.credentialsFile, "utf-8")) as Record<string, unknown>;
       let creds: GrokCredentials | null = null;
-      for (const entry of Object.values(data)) {
+      for (const [id, entry] of Object.entries(data)) {
+        if (!id.startsWith(GrokCredentialStore.XAI_SESSION_PREFIX)) continue;
         if (entry === null || typeof entry !== "object") continue;
         const record = entry as Record<string, unknown>;
         if (typeof record.key !== "string" || record.key.length === 0) continue;
