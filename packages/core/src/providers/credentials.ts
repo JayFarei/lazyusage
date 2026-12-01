@@ -3,11 +3,23 @@
  * Port of src/providers/credentials.py
  */
 
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { API_TIMEOUT_MS } from "../constants.js";
 import type { ClaudeCredentials, CodexCredentials, GrokCredentials } from "../types.js";
+import { acquireFileLock } from "../utils/flock.js";
 
 /**
  * Circuit breaker for OAuth token refresh.
@@ -456,35 +468,74 @@ export function grokHome(): string {
   return process.env.GROK_HOME || join(homedir(), ".grok");
 }
 
+/** An `https://auth.x.ai::…` session from auth.json, with what the OAuth refresh grant needs. */
+interface GrokSession {
+  /** auth.json key, e.g. `https://auth.x.ai::<client_id>` */
+  id: string;
+  creds: GrokCredentials;
+  refreshToken: string;
+  clientId: string;
+  issuer: string;
+}
+
+export interface GrokCredentialStoreOptions {
+  /** OAuth token endpoint; tests point this at a local mock server. */
+  tokenUrl?: string;
+  /** Run `grok models` when the session cannot be refreshed over OAuth (default true). */
+  cliFallback?: boolean;
+  /** How long to wait for grok's `auth.json.lock` before giving up. */
+  lockTimeoutMs?: number;
+}
+
 /**
  * Manages Grok Build credentials from `$GROK_HOME/auth.json`.
  *
- * The grok CLI refreshes its OIDC access token (~6h lifetime) and rewrites
- * auth.json, but only while it runs. When the token on disk has expired we run
- * a short grok command so grok refreshes it itself, then re-read the file.
- * We never write auth.json: grok guards it with its own lock file and rotates
- * the refresh token, so a concurrent write could sign the user out.
+ * The x.ai access token lasts ~6h and grok only renews it while it runs (grok 2.0.6+ no longer
+ * renews it on `grok models`). When it has expired we renew it ourselves with the standard OAuth
+ * refresh grant against auth.x.ai (public client, no secret) and write the new tokens back to
+ * auth.json. The write holds grok's own `auth.json.lock` flock for the whole read-refresh-write
+ * cycle, so a rotated refresh token cannot be lost to a concurrent grok write, and goes through a
+ * temp file + rename so the file is never torn. Only `https://auth.x.ai::` sessions are used; other
+ * sign-ins (e.g. `cursor::session`) are never selected, sent or modified.
  */
 export class GrokCredentialStore {
+  static readonly TOKEN_URL = "https://auth.x.ai/oauth2/token";
+  private static readonly XAI_ISSUER = "https://auth.x.ai";
   private static readonly DISK_READ_TTL_MS = 60_000;
   /** A signed-out grok fails every refresh, so retry at most this often. */
   private static readonly CLI_REFRESH_INTERVAL_MS = 5 * 60_000;
   private static readonly CLI_REFRESH_TIMEOUT_MS = 20_000;
+  private static readonly LOCK_TIMEOUT_MS = 5_000;
+  /** Used when the token response omits `expires_in`. */
+  private static readonly DEFAULT_EXPIRES_IN_S = 3600;
   /** auth.json key prefix of sign-ins issued by https://auth.x.ai, the only issuer the billing API accepts. */
   private static readonly XAI_SESSION_PREFIX = "https://auth.x.ai::";
 
   private readonly _home: string;
+  private readonly _tokenUrl: string;
+  private readonly _cliFallback: boolean;
+  private readonly _lockTimeoutMs: number;
+  private readonly _refreshGate = new RefreshFailureGate();
+  private _refreshInFlight: Promise<boolean> | null = null;
   private _lastCliRefreshAt = 0;
+  private _session: GrokSession | null = null;
   private _credentials: GrokCredentials | null = null;
   private _subscription: string | null = null;
   private _lastDiskReadAt = 0;
 
-  constructor(home?: string) {
+  constructor(home?: string, options: GrokCredentialStoreOptions = {}) {
     this._home = home ?? grokHome();
+    this._tokenUrl = options.tokenUrl ?? GrokCredentialStore.TOKEN_URL;
+    this._cliFallback = options.cliFallback ?? true;
+    this._lockTimeoutMs = options.lockTimeoutMs ?? GrokCredentialStore.LOCK_TIMEOUT_MS;
   }
 
   get credentialsFile(): string {
     return join(this._home, "auth.json");
+  }
+
+  get lockFile(): string {
+    return join(this._home, "auth.json.lock");
   }
 
   getCredentials(): GrokCredentials | null {
@@ -500,27 +551,123 @@ export class GrokCredentialStore {
     return this._subscription;
   }
 
-  /** A disk re-read can pick up a token grok refreshed, as long as auth.json exists. */
+  /** True when the x.ai session can be renewed over OAuth (or, failing that, by the grok CLI). */
   canRefresh(): boolean {
-    return existsSync(this.credentialsFile);
+    this.getCredentials();
+    const session = this._session;
+    if (session === null) return false;
+    return this._canOAuthRefresh(session) || (this._cliFallback && this._grokBin() !== null);
   }
 
-  async tryRefreshToken(): Promise<boolean> {
-    this._credentials = null;
-    const creds = this._readFromDisk();
-    if (creds !== null && this._isUsable(creds)) return true;
+  /** `oauthUrl` is accepted for the chain's credential-store interface; it overrides the token URL. */
+  async tryRefreshToken(oauthUrl?: string): Promise<boolean> {
+    if (this._refreshInFlight) return this._refreshInFlight;
+    this._refreshInFlight = this._refresh(oauthUrl ?? this._tokenUrl).finally(() => {
+      this._refreshInFlight = null;
+    });
+    return this._refreshInFlight;
+  }
+
+  private async _refresh(tokenUrl: string): Promise<boolean> {
+    const session = this._readSession();
+    if (session === null) return false;
+    if (this._isUsable(session.creds)) return true;
+    if (this._canOAuthRefresh(session)) return this._oauthRefresh(tokenUrl);
+    return this._cliFallback ? this._cliRefresh() : false;
+  }
+
+  /** Refresh grant under grok's lock: re-read, POST, write back, release. */
+  private async _oauthRefresh(tokenUrl: string): Promise<boolean> {
+    const release = await acquireFileLock(this.lockFile, this._lockTimeoutMs);
+    if (release === null) return false;
+    try {
+      // grok (or another lazyusage process) may have refreshed while we waited for the lock
+      const data = this._readAuthFile();
+      const session = data === null ? null : this._selectSession(data);
+      if (data === null || session === null) return false;
+      if (this._isUsable(session.creds)) {
+        this._readFromDisk();
+        return true;
+      }
+      if (!this._canOAuthRefresh(session)) return false;
+      if (!this._refreshGate.canAttempt(session.refreshToken)) return false;
+
+      let body: Record<string, unknown>;
+      try {
+        const resp = await globalThis.fetch(tokenUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+          body: new URLSearchParams({
+            grant_type: "refresh_token",
+            refresh_token: session.refreshToken,
+            client_id: session.clientId,
+          }).toString(),
+          signal: AbortSignal.timeout(API_TIMEOUT_MS),
+        });
+        if (!resp.ok) {
+          // Only the OAuth error code feeds the gate (invalid_grant blocks until the token changes)
+          const text = await resp.text().catch(() => "");
+          this._refreshGate.recordFailure(/invalid_grant/i.test(text) ? "invalid_grant" : `HTTP ${resp.status}`);
+          return false;
+        }
+        body = (await resp.json()) as Record<string, unknown>;
+      } catch {
+        this._refreshGate.recordFailure("network");
+        return false;
+      }
+
+      const accessToken = body.access_token;
+      if (typeof accessToken !== "string" || accessToken.length === 0) {
+        this._refreshGate.recordFailure("malformed token response");
+        return false;
+      }
+      this._refreshGate.recordSuccess();
+      const expiresIn =
+        typeof body.expires_in === "number" && body.expires_in > 0
+          ? body.expires_in
+          : GrokCredentialStore.DEFAULT_EXPIRES_IN_S;
+      const newRefresh =
+        typeof body.refresh_token === "string" && body.refresh_token.length > 0
+          ? body.refresh_token
+          : session.refreshToken;
+      const expiresAt = Date.now() + expiresIn * 1000;
+
+      const entry = data[session.id] as Record<string, unknown>;
+      const updated = {
+        ...data,
+        [session.id]: { ...entry, key: accessToken, expires_at: formatExpiry(expiresAt), refresh_token: newRefresh },
+      };
+      try {
+        writeFileAtomic(this.credentialsFile, serializeLike(updated, this._lastRawAuth));
+      } catch {
+        // The original file is untouched; still serve the new token from memory
+        this._session = { ...session, creds: { accessToken, expiresAt }, refreshToken: newRefresh };
+        this._credentials = this._session.creds;
+        this._lastDiskReadAt = Date.now();
+        return true;
+      }
+      return this._readFromDisk() !== null && this.isAvailable();
+    } finally {
+      release();
+    }
+  }
+
+  /** Last resort when the session has no refresh token/client_id: `grok models` may rewrite auth.json. */
+  private async _cliRefresh(): Promise<boolean> {
     if (Date.now() - this._lastCliRefreshAt < GrokCredentialStore.CLI_REFRESH_INTERVAL_MS) return false;
     this._lastCliRefreshAt = Date.now();
     if (!(await this._runGrokRefresh())) return false;
-    this._credentials = null;
-    const refreshed = this._readFromDisk();
-    return refreshed !== null && this._isUsable(refreshed);
+    const refreshed = this._readSession();
+    return refreshed !== null && this._isUsable(refreshed.creds);
   }
 
-  /** `grok models` signs in with the stored refresh token (no model call), which rewrites auth.json. */
-  private async _runGrokRefresh(): Promise<boolean> {
+  private _grokBin(): string | null {
     const installed = join(this._home, "bin", "grok");
-    const bin = existsSync(installed) ? installed : Bun.which("grok");
+    return existsSync(installed) ? installed : Bun.which("grok");
+  }
+
+  private async _runGrokRefresh(): Promise<boolean> {
+    const bin = this._grokBin();
     if (!bin) return false;
     try {
       const proc = Bun.spawn([bin, "models"], {
@@ -551,34 +698,71 @@ export class GrokCredentialStore {
     return creds.expiresAt === 0 || creds.expiresAt > Date.now();
   }
 
-  private _readFromDisk(): GrokCredentials | null {
+  private _canOAuthRefresh(session: GrokSession): boolean {
+    return (
+      session.refreshToken.length > 0 &&
+      session.clientId.length > 0 &&
+      session.issuer.replace(/\/+$/, "") === GrokCredentialStore.XAI_ISSUER
+    );
+  }
+
+  /** Force a disk read and return the selected session. */
+  private _readSession(): GrokSession | null {
+    this._credentials = null;
+    this._readFromDisk();
+    return this._session;
+  }
+
+  private _lastRawAuth = "";
+
+  private _readAuthFile(): Record<string, unknown> | null {
     try {
       if (!existsSync(this.credentialsFile)) return null;
-
-      // auth.json maps "<issuer>::<client_id>" to a session. Only x.ai sign-ins work against the
-      // billing API (grok 2.0.6+ also stores e.g. "cursor::session"); prefer the one that expires last.
-      const data = JSON.parse(readFileSync(this.credentialsFile, "utf-8")) as Record<string, unknown>;
-      let creds: GrokCredentials | null = null;
-      for (const [id, entry] of Object.entries(data)) {
-        if (!id.startsWith(GrokCredentialStore.XAI_SESSION_PREFIX)) continue;
-        if (entry === null || typeof entry !== "object") continue;
-        const record = entry as Record<string, unknown>;
-        if (typeof record.key !== "string" || record.key.length === 0) continue;
-        const parsed = typeof record.expires_at === "string" ? Date.parse(record.expires_at) : Number.NaN;
-        // Unknown expiry (0) is treated as non-expiring, so it ranks above any timestamp
-        const expiresAt = Number.isFinite(parsed) ? parsed : 0;
-        const rank = (c: GrokCredentials) => (c.expiresAt === 0 ? Number.POSITIVE_INFINITY : c.expiresAt);
-        const candidate = { accessToken: record.key, expiresAt };
-        if (creds === null || rank(candidate) > rank(creds)) creds = candidate;
-      }
-
-      this._credentials = creds;
-      this._subscription = this._readSubscription();
-      this._lastDiskReadAt = Date.now();
-      return creds;
+      const raw = readFileSync(this.credentialsFile, "utf-8");
+      const data = JSON.parse(raw) as unknown;
+      if (data === null || typeof data !== "object" || Array.isArray(data)) return null;
+      this._lastRawAuth = raw;
+      return data as Record<string, unknown>;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * auth.json maps "<issuer>::<client_id>" to a session. Only x.ai sign-ins work against the billing
+   * API (grok 2.0.6+ also stores e.g. "cursor::session"); prefer the one that expires last.
+   */
+  private _selectSession(data: Record<string, unknown>): GrokSession | null {
+    const str = (v: unknown) => (typeof v === "string" ? v : "");
+    // Unknown expiry (0) is treated as non-expiring, so it ranks above any timestamp
+    const rank = (c: GrokCredentials) => (c.expiresAt === 0 ? Number.POSITIVE_INFINITY : c.expiresAt);
+    let best: GrokSession | null = null;
+    for (const [id, entry] of Object.entries(data)) {
+      if (!id.startsWith(GrokCredentialStore.XAI_SESSION_PREFIX)) continue;
+      if (entry === null || typeof entry !== "object") continue;
+      const record = entry as Record<string, unknown>;
+      if (typeof record.key !== "string" || record.key.length === 0) continue;
+      const parsed = typeof record.expires_at === "string" ? Date.parse(record.expires_at) : Number.NaN;
+      const candidate: GrokSession = {
+        id,
+        creds: { accessToken: record.key, expiresAt: Number.isFinite(parsed) ? parsed : 0 },
+        refreshToken: str(record.refresh_token),
+        clientId: str(record.oidc_client_id),
+        issuer: str(record.oidc_issuer),
+      };
+      if (best === null || rank(candidate.creds) > rank(best.creds)) best = candidate;
+    }
+    return best;
+  }
+
+  private _readFromDisk(): GrokCredentials | null {
+    const data = this._readAuthFile();
+    this._session = data === null ? null : this._selectSession(data);
+    if (data === null) return null;
+    this._credentials = this._session?.creds ?? null;
+    this._subscription = this._readSubscription();
+    this._lastDiskReadAt = Date.now();
+    return this._credentials;
   }
 
   /** settings_cache.json wraps the server settings as a JSON string in `payload`. */
@@ -595,5 +779,54 @@ export class GrokCredentialStore {
     } catch {
       return null;
     }
+  }
+}
+
+/** ISO-8601 UTC with microseconds, matching grok's format (e.g. `2026-12-01T14:38:47.053000Z`). */
+function formatExpiry(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.(\d{3})Z$/, ".$1000Z");
+}
+
+/** Keep grok's indentation style: pretty-printed if the original was multi-line. */
+function serializeLike(data: unknown, original: string): string {
+  return original.trimEnd().includes("\n") ? `${JSON.stringify(data, null, 2)}\n` : JSON.stringify(data);
+}
+
+/**
+ * Replace `path` atomically: write a temp file in the same directory, fsync, rename over the target.
+ * Preserves the existing file mode (0600 for a new file). On any failure the original is untouched.
+ */
+function writeFileAtomic(path: string, contents: string): void {
+  if (contents.length === 0) throw new Error("refusing to write an empty file");
+  let mode = 0o600;
+  try {
+    mode = statSync(path).mode & 0o777;
+  } catch {
+    /* new file */
+  }
+  const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${Date.now()}.tmp`);
+  let fd: number | null = null;
+  try {
+    fd = openSync(tmp, "wx", mode);
+    writeSync(fd, contents);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = null;
+    chmodSync(tmp, mode); // openSync's mode is filtered by the umask
+    renameSync(tmp, path);
+  } catch (e) {
+    if (fd !== null) closeSync(fd);
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+  try {
+    const dirFd = openSync(dirname(path), "r");
+    try {
+      fsyncSync(dirFd);
+    } finally {
+      closeSync(dirFd);
+    }
+  } catch {
+    /* directory fsync is best effort */
   }
 }
