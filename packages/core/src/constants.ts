@@ -28,6 +28,12 @@ export const GROK_API_MIN_INTERVAL_MS = 60_000;
 /** Default retry-after for the Grok billing endpoint when a 429 carries no header */
 export const GROK_RATE_LIMIT_DEFAULT_SECONDS = 120;
 
+/** Minimum spacing between `agy --print /usage` runs (each takes a few seconds and starts the CLI). */
+export const GOOGLE_AGY_MIN_INTERVAL_MS = 60_000;
+
+/** Hard timeout for one `agy /usage` run; agy's own --print-timeout is 25s. */
+export const GOOGLE_AGY_TIMEOUT_MS = 30_000;
+
 /** Error a fallback chain reports when every source failed and it returns zeros */
 export const FALLBACK_ERROR_MESSAGE = "Unable to fetch usage data";
 

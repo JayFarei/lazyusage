@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Opt-in `google` service ("Google Ultra") for the Google AI Ultra quota used by the Antigravity CLI (`agy`). It runs the official `agy --print /usage --output-format json --print-timeout 25s` (no model call, spends no quota) and maps the Gemini `5h` bucket to `session` and the `weekly` bucket to `weekly`. The Claude and GPT models pool appears as optional `3p_session` / `3p_weekly` only once it reports a real reset time; unused pools report the Unix epoch and are omitted. agy keeps its own sign-in: lazyusage never reads the keychain or Gemini/Antigravity OAuth files. A failed run, non-`SUCCESS` status or malformed JSON is an error, never 0% used. No plan tier is in the payload, so `subscription_type` stays null. Like Grok, Google is listed only when `agy` is installed or was collected; add it to the daemon with `--services claude,codex,grok,google`. This work is branched on top of the Grok xAI-only credential fix below (not on 0.5.3).
+
 ### Fixed
 - Grok collection no longer fails with 401 after grok CLI 2.0.6 adds a `cursor::session` sign-in to `auth.json`. lazyusage picked whichever session expired last, which became the Cursor token. It now only uses `https://auth.x.ai` sign-ins (still preferring the one that expires last) and ignores other issuers.
 

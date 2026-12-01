@@ -93,6 +93,13 @@ export { predict } from "./prediction/project.js";
 // Providers
 export { ClaudeAPIProvider } from "./providers/api-claude.js";
 export { CodexAPIProvider, parseCodexUsageResponse } from "./providers/api-codex.js";
+export {
+  AGY_USAGE_ARGS,
+  GoogleUsageProvider,
+  type GoogleUsageProviderOptions,
+  parseAgyUsageResponse,
+  resolveAgyBinary,
+} from "./providers/api-google.js";
 export { GrokAPIProvider, parseGrokBillingResponse } from "./providers/api-grok.js";
 export type { ChainDiagnosticEvent, ChainDiagnosticListener, SourcePlan } from "./providers/chain.js";
 export {
@@ -110,7 +117,13 @@ export {
   RefreshFailureGate,
 } from "./providers/credentials.js";
 // Providers
-export { createChain, createClaudeChain, createCodexChain, createGrokChain } from "./providers/factory.js";
+export {
+  createChain,
+  createClaudeChain,
+  createCodexChain,
+  createGoogleChain,
+  createGrokChain,
+} from "./providers/factory.js";
 export { classifyGrokBotUsage, GrokBotClient } from "./providers/grok-bot.js";
 // Status page polling
 export {
@@ -149,6 +162,7 @@ export type {
   DailyDelta,
   EphemeralCollector,
   FetchResult,
+  GoogleMetrics,
   GrokCredentials,
   GrokMetrics,
   HistoryEntry,

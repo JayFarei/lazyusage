@@ -31,6 +31,8 @@ export const LABEL_MAP: Record<string, string> = {
   "5h": "Session (5h)",
   weekly: "Weekly",
   bot: "Weekly (Bot)",
+  "3p_session": "Claude/GPT (5h)",
+  "3p_weekly": "Claude/GPT (Weekly)",
 };
 
 export const WINDOW_HOURS: Record<string, number> = {
@@ -40,6 +42,8 @@ export const WINDOW_HOURS: Record<string, number> = {
   "5h": 5,
   weekly: 168,
   bot: 168,
+  "3p_session": 5,
+  "3p_weekly": 168,
 };
 
 export const METRIC_KEYS: Record<ServiceName, string[]> = Object.fromEntries(
@@ -200,8 +204,7 @@ export function ServicePanel(props: ServicePanelProps) {
 
             const marker = () => (isSelected() ? "\u25b8 " : "  ");
 
-            const isWeekly =
-              entry.key === "week_all" || entry.key === "week_sonnet" || entry.key === "weekly" || entry.key === "bot";
+            const isWeekly = WINDOW_HOURS[entry.key] === 168;
             const prediction = () => {
               const pred = props.prediction?.[entry.key];
               // Skip when the window just reset (< 5% used, > 5 days left): history doesn't reflect it yet

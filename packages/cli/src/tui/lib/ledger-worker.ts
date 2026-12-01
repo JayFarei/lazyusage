@@ -24,6 +24,8 @@ const PARSERS: Record<ServiceName, (since: string) => Promise<SessionTokens[]>> 
   claude: parseClaudeSessions,
   codex: parseCodexSessions,
   grok: parseGrokSessions,
+  // agy keeps no local per-session token log this worker can read, so Google has an empty ledger
+  google: async () => [],
 };
 
 function defaultSince(): string {

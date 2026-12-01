@@ -121,7 +121,7 @@ function formatTextOutput(services: ServiceName[], metrics: ServiceMetricsMap, a
 
 export const usageCheckCommand = new Command("usage-check")
   .description("Fast point-in-time usage snapshot")
-  .argument("[service]", "Service to check: claude, codex, grok, or all")
+  .argument("[service]", "Service to check: claude, codex, grok, google, or all")
   .option("--json", "Output as JSON")
   .option("--json-only", "JSON output with errors as JSON on stdout (machine-safe)")
   .option("--text", "Output as text (default)")

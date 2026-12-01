@@ -12,7 +12,10 @@ import { usageCheckCommand } from "./commands/usage-check.js";
 
 const program = new Command();
 
-program.name("lazyusage").description("Usage monitoring for Claude, Codex and Grok CLIs").version(pkg.version);
+program
+  .name("lazyusage")
+  .description("Usage monitoring for Claude, Codex, Grok and Google Ultra (agy) CLIs")
+  .version(pkg.version);
 
 program.addCommand(usageCheckCommand);
 program.addCommand(usageCommand);

@@ -121,11 +121,11 @@ Equidistance is validated in E2E tests via `extractAllMarkers()` in `packages/e2
 ### Service Filter
 
 `App` accepts `services?: ServiceName[]` (the CLI passes the installed or requested services) or a single `service?: ServiceName | "all"`.
-`usage claude` shows only the Claude panel; `usage codex` only Codex; `usage grok` only Grok.
+`usage claude` shows only the Claude panel; `usage codex` only Codex; `usage grok` only Grok; `usage google` only Google Ultra.
 
 ### Adding a service
 
-Add an entry to `SERVICES` / `SERVICE_NAMES` (`packages/core/src/services.ts`), a provider chain in `providers/factory.ts` (`createChain`), and a ledger parser in `tui/lib/ledger-worker.ts`. Formatters, storage, daemon, server and TUI iterate the registry. Grok is the reference for an API-only service: `GrokAPIProvider` + `GrokCredentialStore` (reads `$GROK_HOME/auth.json`, never writes it) and `parsers/grok-parser.ts`. New services set `alwaysListed: false` so text/JSON output only lists them when installed or collected, leaving existing users' output unchanged.
+Add an entry to `SERVICES` / `SERVICE_NAMES` (`packages/core/src/services.ts`), a provider chain in `providers/factory.ts` (`createChain`), and a ledger parser in `tui/lib/ledger-worker.ts`. Formatters, storage, daemon, server and TUI iterate the registry. Grok is the reference for an API-only service: `GrokAPIProvider` + `GrokCredentialStore` (reads `$GROK_HOME/auth.json`, never writes it) and `parsers/grok-parser.ts`. Google Ultra (`google`) is the reference for a CLI-backed service: `GoogleUsageProvider` (`providers/api-google.ts`) shells out to `agy --print /usage --output-format json` and lets agy own its auth (no credential store, empty ledger). New services set `alwaysListed: false` so text/JSON output only lists them when installed or collected, leaving existing users' output unchanged.
 
 ## Modifying the Codebase
 

@@ -138,7 +138,7 @@ Modes:
 
 export const usageCommand = new Command("usage")
   .description("Interactive TUI or continuous monitoring")
-  .argument("[service]", "Service to monitor: claude, codex, grok, or all")
+  .argument("[service]", "Service to monitor: claude, codex, grok, google, or all")
   .option("--live", "Enable continuous NDJSON stream (use with --json)")
   .option("--json", "JSON output instead of TUI")
   .option("--json-only", "JSON output with errors as JSON on stdout (machine-safe)")
@@ -160,7 +160,7 @@ export const usageCommand = new Command("usage")
       let output = "";
       if (usage) output += `Usage: ${usage}\n\n`;
       if (description) output += `${description}\n\n`;
-      output += `Arguments:\n  service              Service to monitor: claude, codex, grok, or all\n`;
+      output += `Arguments:\n  service              Service to monitor: claude, codex, grok, google, or all\n`;
       output += GROUPED_HELP;
       return output;
     },

@@ -64,8 +64,17 @@ export interface GrokMetrics {
   bot?: MetricData;
 }
 
+/** Google Ultra (Antigravity) metrics. 3p_* (Claude and GPT models pool) only when that pool has a real reset time. */
+export interface GoogleMetrics {
+  subscription_type: string | null;
+  session: MetricData;
+  weekly: MetricData;
+  "3p_session"?: MetricData;
+  "3p_weekly"?: MetricData;
+}
+
 /** Union of service metrics */
-export type ServiceMetrics = ClaudeMetrics | CodexMetrics | GrokMetrics;
+export type ServiceMetrics = ClaudeMetrics | CodexMetrics | GrokMetrics | GoogleMetrics;
 
 export type { ServiceName } from "./services.js";
 

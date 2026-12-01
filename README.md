@@ -100,7 +100,7 @@ A positive value means you can speed up; a negative value means at the current p
 - One row per installed service, usage bars on the left, per-project token ledger on the right
 - `Tab` cycles stats tabs (Daily, Weekly, Monthly, and Graph when the daemon is running)
 - `j/k` navigate metrics, `g` fullscreen, `p` pause refresh, `?` help, `q` quit
-- `1`/`2`/`5` focus the Claude/Codex/Grok bars, `3`/`4`/`6` their stats
+- `1`/`2`/`5`/`7` focus the Claude/Codex/Grok/Google bars, `3`/`4`/`6`/`8` their stats
 - `lazyusage claude`, `lazyusage codex` or `lazyusage grok` shows a single service
 
 ### tmux popup
@@ -167,11 +167,13 @@ Codex: Weekly: 28% allowance used, 31% time elapsed, 3% capacity remaining (rese
 Grok: Weekly: 10% allowance used, 13% time elapsed, 3% capacity remaining (resets Oct 12 at 4:00am) [Subscription: X Premium]
 ```
 
-Claude and Codex are always listed (`[not available]` when the CLI is missing). Grok is listed only when `grok` is installed, so existing scripts that parse two lines keep working.
+Claude and Codex are always listed (`[not available]` when the CLI is missing). Grok and Google Ultra are listed only when `grok` / `agy` is installed, so existing scripts that parse two lines keep working.
 
 Codex plans currently report a single weekly limit, so only `weekly` is shown. A `Session` / `5h` entry appears only on plans that still expose a 5-hour window.
 
 Grok reports one shared weekly pool (`weekly`), read from the same endpoint as the grok CLI's `/usage` screen using the browser login in `~/.grok/auth.json` (`$GROK_HOME`). That endpoint is undocumented, so lazyusage polls it at most once a minute. The grok CLI refreshes its own token only while it runs, so when the stored token has expired lazyusage runs `grok models` (no model call) to let grok refresh it, at most every 5 minutes; if grok is signed out, lazyusage serves the last cached value. API-key-only setups (`XAI_API_KEY`) have no allowance to report, only the token ledger.
+
+Google Ultra (`google`) reports the Google AI Ultra quota for Antigravity: `session` (Gemini 5h) and `weekly` (Gemini weekly), plus `3p_session` / `3p_weekly` for the Claude and GPT models pool once that pool has been used. lazyusage runs the official `agy --print /usage --output-format json` (no model call) at most once a minute and lets agy use its own sign-in; it never reads Google credentials. If agy is signed out, run `agy` to sign in again. agy has no local token log, so the Google ledger is empty.
 
 On a shared X Subscription, Grok Bot, Imagine and Build all draw from that one weekly pool, so only `weekly` is shown (the same figure as grok.com's "Premium N% used"). A `Bot` window appears only when the desktop app reports a separate Bot allowance. The Bot session is read from the app's local login and is never written back.
 
@@ -281,7 +283,7 @@ lazyusage daemon install    # launchd agent on macOS, systemd user unit on Linux
 lazyusage daemon uninstall
 ```
 
-Configuration is optional and lives at `~/.config/lazyusage/daemon.toml`. The daemon collects Claude and Codex by default; add Grok with `services = ["claude", "codex", "grok"]` (or `lazyusage daemon start --services claude,codex,grok`). When the daemon is healthy, the TUI hydrates from its stored snapshots instead of starting its own collection chain, and the stats panel gains a Graph tab (cycle with `Tab`: Daily, Weekly, Monthly, Graph).
+Configuration is optional and lives at `~/.config/lazyusage/daemon.toml`. The daemon collects Claude and Codex by default; add Grok and Google Ultra with `services = ["claude", "codex", "grok", "google"]` (or `lazyusage daemon start --services claude,codex,grok,google`). When the daemon is healthy, the TUI hydrates from its stored snapshots instead of starting its own collection chain, and the stats panel gains a Graph tab (cycle with `Tab`: Daily, Weekly, Monthly, Graph).
 
 ## Capacity prediction and planning
 
@@ -319,11 +321,13 @@ Endpoints:
 - `GET /claude` Claude only
 - `GET /codex` Codex only
 - `GET /grok` Grok only
+- `GET /google` Google Ultra only
 - `GET /health` server metadata
 - `GET /stream` SSE stream for all configured services
 - `GET /stream/claude` SSE stream for Claude only
 - `GET /stream/codex` SSE stream for Codex only
 - `GET /stream/grok` SSE stream for Grok only
+- `GET /stream/google` SSE stream for Google Ultra only
 
 ## Install
 

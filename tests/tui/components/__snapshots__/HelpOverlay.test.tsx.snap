@@ -8,8 +8,8 @@ exports[`HelpOverlay - visibility snapshot when visible 1`] = `
      │ Keyboard Shortcuts                                  │                    
      │ ==================                                  │                    
      │                                                     │                    
-     │   1/2/5      Focus bars panel (Claude/Codex/Grok)   │                    
-     │   3/4/6      Focus stats panel (Claude/Codex/Grok)  │                    
+     │   1/2/5/7    Focus bars (Claude/Codex/Grok/Google)  │                    
+     │   3/4/6/8    Focus stats (Claude/Codex/Grok/Google) │                    
      │   j/k        Navigate metrics (up/down)             │                    
      │   Tab        Switch focus (bars ↔ stats)            │                    
      │   g          Fullscreen focused panel               │                    

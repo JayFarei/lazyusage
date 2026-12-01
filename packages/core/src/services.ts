@@ -7,7 +7,7 @@
 import { SESSION_WINDOW_HOURS, WEEKLY_WINDOW_HOURS } from "./constants.js";
 
 /** Monitored services, in display order. */
-export const SERVICE_NAMES = ["claude", "codex", "grok"] as const;
+export const SERVICE_NAMES = ["claude", "codex", "grok", "google"] as const;
 
 /** Service name literal */
 export type ServiceName = (typeof SERVICE_NAMES)[number];
@@ -88,6 +88,23 @@ export const SERVICES: Record<ServiceName, ServiceDescriptor> = {
     ],
     panelMetrics: ["weekly", "bot"],
     predictableMetrics: ["weekly", "bot"],
+    alwaysListed: false,
+  },
+  google: {
+    name: "google",
+    label: "Google Ultra",
+    title: "Google Ultra",
+    binary: "agy",
+    loginCommand: "agy",
+    textMetrics: [
+      { key: "session", textLabel: "Session", windowHours: SESSION_WINDOW_HOURS },
+      { key: "weekly", textLabel: "Weekly", windowHours: WEEKLY_WINDOW_HOURS },
+      // Claude and GPT models pool; reported only once it has a real reset time (unused pools report 1970)
+      { key: "3p_session", textLabel: "3P Session", windowHours: SESSION_WINDOW_HOURS, optional: true },
+      { key: "3p_weekly", textLabel: "3P Weekly", windowHours: WEEKLY_WINDOW_HOURS, optional: true },
+    ],
+    panelMetrics: ["weekly", "session", "3p_weekly", "3p_session"],
+    predictableMetrics: ["weekly", "3p_weekly"],
     alwaysListed: false,
   },
 };

@@ -10,7 +10,7 @@ describe("detectAvailableServices", () => {
   test("only contains valid service names", () => {
     const result = detectAvailableServices();
     for (const svc of result) {
-      expect(["claude", "codex", "grok"]).toContain(svc);
+      expect(["claude", "codex", "grok", "google"]).toContain(svc);
     }
   });
 });

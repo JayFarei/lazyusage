@@ -55,11 +55,12 @@ describe("useDaemonDetection", () => {
         claude: true,
         codex: false,
         grok: false,
+        google: false,
       });
       expect(detection.daemonMetrics()).toEqual({
         claude: claudeMetrics,
       });
-      expect(freshnessChecks).toEqual(["claude", "codex", "grok"]);
+      expect(freshnessChecks).toEqual(["claude", "codex", "grok", "google"]);
       expect(snapshotReads).toEqual(["claude"]);
       expect(closed).toBe(true);
 
@@ -88,6 +89,7 @@ describe("useDaemonDetection", () => {
         claude: false,
         codex: false,
         grok: false,
+        google: false,
       });
       expect(detection.daemonMetrics()).toEqual({});
       expect(storeCreated).toBe(false);

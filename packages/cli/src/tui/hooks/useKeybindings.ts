@@ -9,6 +9,7 @@ export const PANEL_KEYS: Record<ServiceName, { bars: string; stats: string }> = 
   claude: { bars: "1", stats: "3" },
   codex: { bars: "2", stats: "4" },
   grok: { bars: "5", stats: "6" },
+  google: { bars: "7", stats: "8" },
 };
 
 const BARS_KEY_TO_SERVICE = new Map(

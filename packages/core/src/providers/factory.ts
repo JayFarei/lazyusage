@@ -6,6 +6,7 @@
 import type { ServiceName } from "../services.js";
 import { ClaudeAPIProvider } from "./api-claude.js";
 import { CodexAPIProvider } from "./api-codex.js";
+import { GoogleUsageProvider } from "./api-google.js";
 import { GrokAPIProvider } from "./api-grok.js";
 import { FallbackChain, PersistentFallbackChain } from "./chain.js";
 import { ClaudeCredentialStore, CodexCredentialStore, GrokCredentialStore } from "./credentials.js";
@@ -50,10 +51,17 @@ export function createGrokChain(persistent: boolean = false): FallbackChain | Pe
   return persistent ? new PersistentFallbackChain("grok", providers, credStore) : new FallbackChain("grok", providers);
 }
 
+/** Create Google Ultra provider fallback chain (`agy --print /usage`; agy owns its sign-in, so no credential store) */
+export function createGoogleChain(persistent: boolean = false): FallbackChain | PersistentFallbackChain {
+  const providers = [new GoogleUsageProvider()];
+  return persistent ? new PersistentFallbackChain("google", providers) : new FallbackChain("google", providers);
+}
+
 const CHAIN_FACTORIES: Record<ServiceName, (persistent: boolean) => FallbackChain | PersistentFallbackChain> = {
   claude: createClaudeChain,
   codex: createCodexChain,
   grok: createGrokChain,
+  google: createGoogleChain,
 };
 
 /** Create the provider fallback chain for any service */

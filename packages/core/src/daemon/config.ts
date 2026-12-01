@@ -21,7 +21,7 @@ export interface DaemonConfigOverrides {
   ptyRecycleHours?: number;
 }
 
-/** Services collected when the config names none. Grok is opt-in (services = ["claude", "codex", "grok"]). */
+/** Services collected when the config names none. Grok and Google are opt-in (services = ["claude", "codex", "grok", "google"]). */
 export const DEFAULT_DAEMON_SERVICES: readonly ServiceName[] = ["claude", "codex"];
 
 export const DEFAULT_DAEMON_CONFIG_PATH = join(homedir(), ".config", "lazyusage", "daemon.toml");

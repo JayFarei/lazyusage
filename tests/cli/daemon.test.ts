@@ -206,7 +206,8 @@ describe("createDaemonCommand", () => {
       isProcessRunning: (pid) => pid === 4321,
       createStore: () => ({
         getDaemonStatus: (service: ServiceName | "_daemon") =>
-          service === "codex" ? null : row(service, service === "_daemon" ? null : "api"),
+          // google has no heartbeat, so the opt-in service stays out of the summary
+          service === "codex" || service === "google" ? null : row(service, service === "_daemon" ? null : "api"),
         isDaemonHeartbeatFresh: () => true,
         close: () => {},
       }),
