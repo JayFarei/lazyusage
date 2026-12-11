@@ -201,6 +201,34 @@ describe("createDaemonCollector", () => {
     ]);
   });
 
+  test("skips a throttled re-serve silently and keeps the last live collection", async () => {
+    const throttled: FetchResult = {
+      ...makeSuccessResult(CLAUDE_METRICS, DataSource.API),
+      stale: true,
+      throttled: true,
+    };
+    const claudeChain = new MockChain(throttled);
+    const warnings: string[] = [];
+    store.recordDaemonHeartbeat("claude", { collectedAt: "2026-04-09T12:06:00.000Z", source: DataSource.API });
+
+    const collector = createDaemonCollector({
+      services: { claude: claudeChain },
+      store,
+      logger: { warn: (message) => warnings.push(message) },
+      now: () => new Date("2026-04-09T12:08:00.000Z"),
+    });
+
+    await collector.collectOnce();
+
+    expect(store.getLatestSnapshot("claude")).toBeNull();
+    expect(store.getDaemonStatus("claude")).toMatchObject({
+      lastCollectedAt: "2026-04-09T12:06:00.000Z",
+      lastError: null,
+      consecutiveFailures: 0,
+    });
+    expect(warnings).toEqual([]);
+  });
+
   test("reports the rate-limit backoff instead of a generic stale reading", async () => {
     const reused: FetchResult = { ...makeSuccessResult(CLAUDE_METRICS, DataSource.API), stale: true };
     const now = new Date("2026-04-09T12:10:00.000Z");

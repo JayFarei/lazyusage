@@ -299,7 +299,7 @@ export class PersistentFallbackChain {
     // Prefer last good live result over cache (preserves original source label)
     if (this._lastResult !== null && this._lastResult.metrics !== null) {
       emitDiag(this.service, "start", "reuse-last-result", { source: this._lastResult.source, stale: true });
-      return { ...this._lastResult, stale: true };
+      return { ...this._lastResult, stale: true, throttled: false };
     }
 
     // Fall back to cache (covers cold start where _lastResult is null)
@@ -351,7 +351,7 @@ export class PersistentFallbackChain {
     // DataSource.CACHE which is misleading when the data is still recent.
     if (this._lastResult !== null && this._lastResult.metrics !== null) {
       emitDiag(this.service, "refresh", "reuse-last-result", { source: this._lastResult.source, stale: true });
-      return { ...this._lastResult, stale: true };
+      return { ...this._lastResult, stale: true, throttled: false };
     }
 
     // Fall back to cache (covers cold start where _lastResult is null)
