@@ -10,6 +10,17 @@ import { API_TIMEOUT_MS } from "../constants.js";
 import type { ClaudeCredentials, CodexCredentials, GrokCredentials } from "../types.js";
 
 /**
+ * LAZYUSAGE_READONLY_AUTH=1: only read credentials, never refresh or write them.
+ * For a secondary daemon fed by credential files synced from the host that owns the
+ * logins. Claude and Grok rotate the refresh token on use, so two refreshers sharing
+ * one token sign each other out; the read-only host waits for the next synced file.
+ */
+export function isReadOnlyAuth(): boolean {
+  const v = process.env.LAZYUSAGE_READONLY_AUTH;
+  return v === "1" || v === "true";
+}
+
+/**
  * Circuit breaker for OAuth token refresh.
  * Exponential backoff for transient errors (5m base, 6h max).
  * Terminal blocking for invalid_grant that auto-heals when credentials change on disk.
@@ -133,6 +144,7 @@ export class ClaudeCredentialStore {
 
   /** True if a sk-ant-ort01- refresh token is present (even when access token expired) */
   canRefresh(): boolean {
+    if (isReadOnlyAuth()) return false;
     const creds = this._getStaleCredentials();
     return creds?.refreshToken?.startsWith("sk-ant-ort01-") ?? false;
   }
@@ -143,7 +155,7 @@ export class ClaudeCredentialStore {
    * oauthUrl is injectable so tests can point it at a local mock server.
    */
   async tryRefreshToken(oauthUrl = "https://console.anthropic.com/api/oauth/token"): Promise<boolean> {
-    if (this._refreshInProgress) return false;
+    if (this._refreshInProgress || isReadOnlyAuth()) return false;
     const creds = this._getStaleCredentials();
     if (!creds?.refreshToken?.startsWith("sk-ant-ort01-")) return false;
 
@@ -509,6 +521,7 @@ export class GrokCredentialStore {
     this._credentials = null;
     const creds = this._readFromDisk();
     if (creds !== null && this._isUsable(creds)) return true;
+    if (isReadOnlyAuth()) return false;
     if (Date.now() - this._lastCliRefreshAt < GrokCredentialStore.CLI_REFRESH_INTERVAL_MS) return false;
     this._lastCliRefreshAt = Date.now();
     if (!(await this._runGrokRefresh())) return false;

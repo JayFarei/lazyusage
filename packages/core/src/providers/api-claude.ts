@@ -50,6 +50,7 @@ export class ClaudeAPIProvider implements UsageProvider {
         timestamp: this._lastSuccess.at / 1000,
         error: null,
         stale: true,
+        throttled: true,
       };
     }
 

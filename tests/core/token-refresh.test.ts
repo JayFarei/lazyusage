@@ -91,6 +91,34 @@ describe("ClaudeCredentialStore - token refresh", () => {
     expect(store.canRefresh()).toBe(false);
   });
 
+  test("LAZYUSAGE_READONLY_AUTH=1 never refreshes or calls the OAuth endpoint", async () => {
+    writeCredsFile(tmpCredsPath);
+    process.env.CLAUDE_CREDENTIALS_FILE = tmpCredsPath;
+    const originalReadOnly = process.env.LAZYUSAGE_READONLY_AUTH;
+    process.env.LAZYUSAGE_READONLY_AUTH = "1";
+
+    let calls = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        calls += 1;
+        return Response.json({ access_token: "x", refresh_token: "sk-ant-ort01-ROTATED", expires_in: 28800 });
+      },
+    });
+
+    try {
+      const store = new ClaudeCredentialStore();
+      expect(store.canRefresh()).toBe(false);
+      expect(await store.tryRefreshToken(`http://localhost:${server.port}`)).toBe(false);
+      expect(calls).toBe(0);
+      expect(readFileSync(tmpCredsPath, "utf-8")).toContain("sk-ant-ort01-TESTTOKEN");
+    } finally {
+      server.stop();
+      if (originalReadOnly === undefined) delete process.env.LAZYUSAGE_READONLY_AUTH;
+      else process.env.LAZYUSAGE_READONLY_AUTH = originalReadOnly;
+    }
+  });
+
   test("tryRefreshToken() calls OAuth endpoint with correct payload", async () => {
     writeCredsFile(tmpCredsPath);
     process.env.CLAUDE_CREDENTIALS_FILE = tmpCredsPath;

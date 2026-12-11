@@ -31,6 +31,11 @@ export interface FetchResult {
   timestamp: number;
   error: string | null;
   stale: boolean;
+  /**
+   * True when a provider deliberately re-served its last live reading because its own
+   * minimum poll interval has not elapsed. Not a failure: the daemon skips it silently.
+   */
+  throttled?: boolean;
 }
 
 /** Machine-readable freshness and fallback metadata for a service snapshot */

@@ -173,6 +173,12 @@ export function createDaemonCollector(options: DaemonCollectorOptions): DaemonCo
             continue;
           }
 
+          if (result.throttled) {
+            // The provider re-served its last live reading inside its own poll interval
+            // (Claude: 5 min). Not a failure: keep last_collected_at and don't log noise.
+            continue;
+          }
+
           if (!isLiveResult(result)) {
             const retryAt = chain.rateLimitedUntil?.() ?? 0;
             const retryMs = retryAt - now().getTime();
