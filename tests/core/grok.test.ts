@@ -3,7 +3,7 @@
  * All tests run against a temporary GROK_HOME so they never touch real credentials.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseGrokSessions } from "../../packages/core/src/parsers/grok-parser.js";
@@ -21,7 +21,14 @@ function writeAuth(expiresAt: string, key = "grok-access-token"): void {
   writeFileSync(
     join(home, "auth.json"),
     JSON.stringify({
-      "https://auth.x.ai::client-id": { key, auth_mode: "oidc", refresh_token: "refresh", expires_at: expiresAt },
+      "https://auth.x.ai::client-id": {
+        key,
+        auth_mode: "oidc",
+        refresh_token: "xai-refresh",
+        oidc_issuer: "https://auth.x.ai",
+        oidc_client_id: "client-id",
+        expires_at: expiresAt,
+      },
     }),
   );
 }
@@ -85,8 +92,13 @@ describe("GrokCredentialStore", () => {
     expect(store.getCredentials()?.accessToken).toBe("new");
   });
 
-  test("tryRefreshToken runs grok to refresh an expired token, then re-reads auth.json", async () => {
-    writeAuth(new Date(Date.now() - 1000).toISOString(), "old");
+  test("without a refresh token, falls back to running grok and re-reading auth.json", async () => {
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        "https://auth.x.ai::client-id": { key: "old", expires_at: new Date(Date.now() - 1000).toISOString() },
+      }),
+    );
     const fresh = JSON.stringify({ "https://auth.x.ai::client-id": { key: "new", expires_at: inOneHour() } });
     mkdirSync(join(home, "bin"));
     writeFileSync(join(home, "bin", "grok"), `#!/bin/sh\nprintf '%s' '${fresh}' > "$GROK_HOME/auth.json"\n`, {
@@ -94,6 +106,7 @@ describe("GrokCredentialStore", () => {
     });
     const store = new GrokCredentialStore(home);
     expect(store.isAvailable()).toBe(false);
+    expect(store.canRefresh()).toBe(true);
     expect(await store.tryRefreshToken()).toBe(true);
     expect(store.getCredentials()?.accessToken).toBe("new");
   });
@@ -153,6 +166,201 @@ describe("GrokCredentialStore", () => {
     writeAuth(inOneHour());
     writeSettingsCache("X Premium");
     expect(new GrokCredentialStore(home).getSubscription()).toBe("X Premium");
+  });
+});
+
+describe("GrokCredentialStore OAuth refresh", () => {
+  type TokenRequest = { contentType: string; form: Record<string, string> };
+  let server: ReturnType<typeof Bun.serve>;
+  let requests: TokenRequest[];
+  let respond: () => Response;
+
+  const expired = () => new Date(Date.now() - 1000).toISOString();
+  const cursorSession = { key: "cursor-token", refresh_token: "cursor-refresh", expires_at: "2027-01-30T00:00:00Z" };
+  const xaiSession = (overrides: Record<string, unknown> = {}) => ({
+    key: "xai-token",
+    auth_mode: "oidc",
+    refresh_token: "xai-refresh",
+    oidc_issuer: "https://auth.x.ai",
+    oidc_client_id: "client-id",
+    expires_at: expired(),
+    ...overrides,
+  });
+  const authPath = () => join(home, "auth.json");
+  const writeRaw = (data: Record<string, unknown>) =>
+    writeFileSync(authPath(), JSON.stringify(data, null, 2), { mode: 0o600 });
+  const readAuth = () => JSON.parse(readFileSync(authPath(), "utf-8")) as Record<string, Record<string, unknown>>;
+  const store = () =>
+    new GrokCredentialStore(home, { tokenUrl: `http://127.0.0.1:${server.port}/oauth2/token`, cliFallback: false });
+  const tokenResponse = (body: Record<string, unknown>) => () => Response.json(body);
+
+  beforeEach(() => {
+    requests = [];
+    respond = tokenResponse({
+      access_token: "fresh-token",
+      expires_in: 21600,
+      refresh_token: "xai-refresh-2",
+      token_type: "Bearer",
+    });
+    server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const form = Object.fromEntries(new URLSearchParams(await req.text()));
+        requests.push({ contentType: req.headers.get("content-type") ?? "", form });
+        return respond();
+      },
+    });
+  });
+
+  afterEach(() => server.stop(true));
+
+  test("refreshes an expired x.ai session and writes the new tokens back atomically", async () => {
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession(), "cursor::session": cursorSession });
+    const s = store();
+    expect(s.isAvailable()).toBe(false);
+    expect(s.canRefresh()).toBe(true);
+
+    const before = Date.now();
+    expect(await s.tryRefreshToken()).toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].contentType).toContain("application/x-www-form-urlencoded");
+    expect(requests[0].form).toEqual({
+      grant_type: "refresh_token",
+      refresh_token: "xai-refresh",
+      client_id: "client-id",
+    });
+    expect(s.getCredentials()?.accessToken).toBe("fresh-token");
+    expect(s.isAvailable()).toBe(true);
+
+    const written = readAuth();
+    const xai = written["https://auth.x.ai::client-id"];
+    expect(xai.key).toBe("fresh-token");
+    expect(xai.refresh_token).toBe("xai-refresh-2");
+    expect(xai).toMatchObject({ auth_mode: "oidc", oidc_issuer: "https://auth.x.ai", oidc_client_id: "client-id" });
+    expect(xai.expires_at as string).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/);
+    const expiresAt = Date.parse(xai.expires_at as string);
+    expect(expiresAt).toBeGreaterThanOrEqual(before + 21600_000 - 1000);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + 21600_000);
+    expect(written["cursor::session"]).toEqual(cursorSession);
+    expect(statSync(authPath()).mode & 0o777).toBe(0o600);
+  });
+
+  test("keeps the previous refresh token when the response does not rotate it", async () => {
+    respond = tokenResponse({ access_token: "fresh-token", expires_in: 3600, token_type: "Bearer" });
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession() });
+    expect(await store().tryRefreshToken()).toBe(true);
+    const xai = readAuth()["https://auth.x.ai::client-id"];
+    expect(xai.key).toBe("fresh-token");
+    expect(xai.refresh_token).toBe("xai-refresh");
+  });
+
+  test.each([
+    ["no refresh token", { refresh_token: undefined }],
+    ["an empty refresh token", { refresh_token: "" }],
+    ["no oidc_client_id", { oidc_client_id: undefined }],
+    ["no oidc_issuer", { oidc_issuer: undefined }],
+  ])("does not call the endpoint or rewrite auth.json with %s", async (_label, overrides) => {
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession(overrides) });
+    const original = readFileSync(authPath(), "utf-8");
+    const s = store();
+    expect(s.canRefresh()).toBe(false);
+    expect(await s.tryRefreshToken()).toBe(false);
+    expect(requests).toHaveLength(0);
+    expect(readFileSync(authPath(), "utf-8")).toBe(original);
+  });
+
+  test("an invalid_grant leaves auth.json untouched and is not retried", async () => {
+    respond = () => Response.json({ error: "invalid_grant" }, { status: 400 });
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession(), "cursor::session": cursorSession });
+    const original = readFileSync(authPath(), "utf-8");
+    const s = store();
+    expect(await s.tryRefreshToken()).toBe(false);
+    expect(await s.tryRefreshToken()).toBe(false);
+    expect(requests).toHaveLength(1);
+    expect(readFileSync(authPath(), "utf-8")).toBe(original);
+    expect(s.getCredentials()?.accessToken).toBe("xai-token");
+    expect(s.isAvailable()).toBe(false);
+  });
+
+  test("a server error leaves auth.json untouched and backs off", async () => {
+    respond = () => new Response("unavailable", { status: 503 });
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession() });
+    const original = readFileSync(authPath(), "utf-8");
+    const s = store();
+    expect(await s.tryRefreshToken()).toBe(false);
+    expect(await s.tryRefreshToken()).toBe(false);
+    expect(requests).toHaveLength(1);
+    expect(readFileSync(authPath(), "utf-8")).toBe(original);
+  });
+
+  test("never selects or sends a later-expiring Cursor session", async () => {
+    writeRaw({ "cursor::session": cursorSession, "https://auth.x.ai::client-id": xaiSession() });
+    const s = store();
+    expect(s.getCredentials()?.accessToken).toBe("xai-token");
+    expect(await s.tryRefreshToken()).toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].form.refresh_token).toBe("xai-refresh");
+    expect(JSON.stringify(requests)).not.toContain("cursor");
+    expect(readAuth()["cursor::session"]).toEqual(cursorSession);
+  });
+
+  test("a Cursor-only auth.json is not refreshable", async () => {
+    writeRaw({ "cursor::session": cursorSession });
+    const s = store();
+    expect(s.canRefresh()).toBe(false);
+    expect(await s.tryRefreshToken()).toBe(false);
+    expect(requests).toHaveLength(0);
+  });
+
+  test("an already-valid access token returns true without a network call", async () => {
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession({ expires_at: inOneHour() }) });
+    const original = readFileSync(authPath(), "utf-8");
+    expect(await store().tryRefreshToken()).toBe(true);
+    expect(requests).toHaveLength(0);
+    expect(readFileSync(authPath(), "utf-8")).toBe(original);
+  });
+
+  test("concurrent refreshes share one token request", async () => {
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession() });
+    const s = store();
+    const results = await Promise.all([s.tryRefreshToken(), s.tryRefreshToken()]);
+    expect(results).toEqual([true, true]);
+    expect(requests).toHaveLength(1);
+  });
+
+  test("skips the refresh when grok holds auth.json.lock", async () => {
+    writeRaw({ "https://auth.x.ai::client-id": xaiSession() });
+    const original = readFileSync(authPath(), "utf-8");
+    const { acquireFileLock } = await import("../../packages/core/src/utils/flock.js");
+    const lockPath = join(home, "auth.json.lock");
+    // flock locks are per open file description, so a lock taken by a child process blocks us
+    const holder = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const {acquireFileLock}=await import(${JSON.stringify(require.resolve("../../packages/core/src/utils/flock.ts"))});await acquireFileLock(${JSON.stringify(lockPath)},1000);console.log("locked");await Bun.sleep(5000);`,
+      ],
+      { stdout: "pipe", stderr: "ignore" },
+    );
+    const reader = holder.stdout.getReader();
+    await reader.read();
+    try {
+      const s = new GrokCredentialStore(home, {
+        tokenUrl: `http://127.0.0.1:${server.port}/oauth2/token`,
+        cliFallback: false,
+        lockTimeoutMs: 200,
+      });
+      expect(await s.tryRefreshToken()).toBe(false);
+      expect(requests).toHaveLength(0);
+      expect(readFileSync(authPath(), "utf-8")).toBe(original);
+    } finally {
+      holder.kill();
+      await holder.exited;
+    }
+    // Once released, the same lock is available again
+    const release = await acquireFileLock(lockPath, 1000);
+    expect(release).not.toBeNull();
+    release?.();
   });
 });
 

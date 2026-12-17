@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Grok collection stopped once the x.ai access token expired, because grok CLI 2.0.6 no longer renews it on `grok models`. lazyusage now renews it itself with the OAuth refresh grant (`POST https://auth.x.ai/oauth2/token`, `grant_type=refresh_token`, public client using the session's `oidc_client_id`) and writes the new `key`, `expires_at` and rotated `refresh_token` back to that `https://auth.x.ai::` entry in `$GROK_HOME/auth.json`. The write holds grok's `auth.json.lock` flock for the whole read-refresh-write cycle and replaces the file atomically (temp file, fsync, rename, mode preserved); every other entry, including `cursor::session`, is left untouched. `invalid_grant` stops retries until the refresh token changes on disk. `grok models` remains only as a fallback for sessions without a refresh token or client id.
+
 ## [0.5.4] - 2026-12-01
 
 ### Added
