@@ -20,6 +20,7 @@ import {
   SERVICE_NAMES,
   SERVICES,
   type ServiceName,
+  setChainDiagnosticListener,
   UsageStore,
 } from "lazyusage-core";
 
@@ -459,6 +460,12 @@ export function createDaemonCommand(options: DaemonCommandOptions = {}): Command
       level: config.logLevel,
     });
     const store = new UsageStore();
+    // Token refresh failures used to be invisible (only chain diagnostics saw them).
+    setChainDiagnosticListener((event) => {
+      if (event.step === "token-refresh-result" && event.success === false) {
+        logger.warn(`[${event.service}] token refresh failed`);
+      }
+    });
     const services: Partial<Record<ServiceName, DaemonCollectorChain>> = {};
 
     for (const service of config.services) {

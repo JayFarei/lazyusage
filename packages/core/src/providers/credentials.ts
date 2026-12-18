@@ -100,6 +100,13 @@ export class RefreshFailureGate {
 export class ClaudeCredentialStore {
   static readonly KEYCHAIN_SERVICE = "Claude Code-credentials";
   static readonly CREDENTIALS_FILE = join(homedir(), ".claude", ".credentials.json");
+  /**
+   * Claude Code's OAuth token endpoint. The old
+   * https://console.anthropic.com/api/oauth/token now 301-redirects to
+   * https://platform.claude.com/api/oauth/token, which answers 404, so every
+   * refresh failed (K11, 18 Dec 2026).
+   */
+  static readonly TOKEN_URL = "https://platform.claude.com/v1/oauth/token";
 
   private static readonly CREDENTIAL_TTL_MS = 60_000; // Re-read from Keychain/file at most once per minute
 
@@ -166,7 +173,7 @@ export class ClaudeCredentialStore {
    * Returns true on success.
    * oauthUrl is injectable so tests can point it at a local mock server.
    */
-  async tryRefreshToken(oauthUrl = "https://console.anthropic.com/api/oauth/token"): Promise<boolean> {
+  async tryRefreshToken(oauthUrl = ClaudeCredentialStore.TOKEN_URL): Promise<boolean> {
     if (this._refreshInProgress || isReadOnlyAuth()) return false;
     const creds = this._getStaleCredentials();
     if (!creds?.refreshToken?.startsWith("sk-ant-ort01-")) return false;
@@ -233,18 +240,35 @@ export class ClaudeCredentialStore {
    * otherwise attempts Keychain, falling back to CREDENTIALS_FILE.
    */
   private async _persistCredentials(creds: ClaudeCredentials): Promise<void> {
-    const payload = JSON.stringify({
-      claudeAiOauth: {
-        accessToken: creds.accessToken,
-        refreshToken: creds.refreshToken,
-        expiresAt: creds.expiresAt,
-        subscriptionType: creds.subscriptionType,
-        rateLimitTier: creds.rateLimitTier,
-      },
-    });
+    const envFile = process.env.CLAUDE_CREDENTIALS_FILE;
+    // Keep fields lazyusage does not track (refreshTokenExpiresAt, scopes, accountUuid, ...)
+    // so the Claude CLI can keep using the file.
+    let existing: Record<string, unknown> = {};
+    try {
+      const raw = JSON.parse(readFileSync(envFile ?? ClaudeCredentialStore.CREDENTIALS_FILE, "utf-8"));
+      if (raw && typeof raw.claudeAiOauth === "object" && raw.claudeAiOauth !== null) existing = raw.claudeAiOauth;
+    } catch {
+      /* no readable existing file */
+    }
+    const merged: Record<string, unknown> = {
+      ...existing,
+      accessToken: creds.accessToken,
+      refreshToken: creds.refreshToken,
+      expiresAt: creds.expiresAt,
+      subscriptionType: creds.subscriptionType,
+      rateLimitTier: creds.rateLimitTier,
+    };
+    if (
+      typeof existing.refreshTokenExpiresAt === "number" &&
+      typeof existing.refreshToken === "string" &&
+      existing.refreshToken !== creds.refreshToken
+    ) {
+      // Rotated refresh token: the old expiry no longer describes it.
+      delete merged.refreshTokenExpiresAt;
+    }
+    const payload = JSON.stringify({ claudeAiOauth: merged });
 
     // Env override file takes priority
-    const envFile = process.env.CLAUDE_CREDENTIALS_FILE;
     if (envFile) {
       await Bun.write(envFile, payload);
       chmodSync(envFile, 0o600);

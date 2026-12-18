@@ -305,4 +305,39 @@ describe("ClaudeCredentialStore - token refresh", () => {
 
     expect(creds?.accessToken).toBe("sk-ant-oat01-VALID");
   });
+
+  test("default refresh endpoint is Claude Code's current token URL", () => {
+    expect(ClaudeCredentialStore.TOKEN_URL).toBe("https://platform.claude.com/v1/oauth/token");
+  });
+
+  test("persisting refreshed tokens keeps the other claudeAiOauth fields", async () => {
+    writeCredsFile(tmpCredsPath, {
+      refreshTokenExpiresAt: 1_900_000_000_000,
+      scopes: ["user:inference"],
+      accountUuid: "acct",
+    });
+    process.env.CLAUDE_CREDENTIALS_FILE = tmpCredsPath;
+    const server = Bun.serve({
+      port: 0,
+      async fetch() {
+        return Response.json({
+          access_token: "sk-ant-oat01-REFRESHED",
+          refresh_token: "sk-ant-ort01-TESTTOKEN",
+          expires_in: 28800,
+        });
+      },
+    });
+    try {
+      const store = new ClaudeCredentialStore();
+      expect(await store.tryRefreshToken(`http://localhost:${server.port}`)).toBe(true);
+      await Bun.sleep(100);
+      const saved = JSON.parse(readFileSync(tmpCredsPath, "utf-8")).claudeAiOauth;
+      expect(saved.accessToken).toBe("sk-ant-oat01-REFRESHED");
+      expect(saved.scopes).toEqual(["user:inference"]);
+      expect(saved.accountUuid).toBe("acct");
+      expect(saved.refreshTokenExpiresAt).toBe(1_900_000_000_000);
+    } finally {
+      server.stop();
+    }
+  });
 });
