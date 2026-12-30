@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `lazyusage pick` and `GET /pick` choose which subscription should take the next coding job without launching anything. Default candidates are Claude, Codex and Google Ultra (restrict with `--providers` / `?providers=`). Selection prefers soon-resetting unused quota, then highest unused-at-reset (history `predicted_spare` when available, else pace leftover). Prefers daemon/cache data for speed; exit `5` / HTTP `409` when no candidate is eligible.
+
 ## [0.5.4] - 2026-12-01
 
 ### Added

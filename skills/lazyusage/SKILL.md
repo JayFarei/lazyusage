@@ -1,10 +1,11 @@
 ---
 name: lazyusage
 description: >
-  Resource-aware usage monitoring for Claude CLI, Codex CLI and Grok Build CLI.
-  Use when an agent needs to check quota before expensive work, throttle near
-  limits, react to stale or fallback data, fail over between services, or share
-  a local usage server with other agents.
+  Resource-aware usage monitoring for Claude CLI, Codex CLI, Grok Build CLI and
+  Google Ultra (agy). Use when an agent needs to check quota before expensive
+  work, pick which subscription should take a job, throttle near limits, react
+  to stale or fallback data, fail over between services, or share a local usage
+  server with other agents.
 ---
 
 # lazyusage
@@ -23,6 +24,10 @@ lazyusage --text
 lazyusage --json
 lazyusage claude --json
 lazyusage usage-check --json
+
+# Quota-aware provider pick (before a coding job)
+lazyusage pick --json
+lazyusage pick --providers claude,codex --text
 
 # Continuous monitoring
 lazyusage --json --live
@@ -78,13 +83,41 @@ Abort or reduce scope when:
 - `stale=true` for the service you plan to use
 - the tightest metric has `remaining_pct < 20`
 
-### Fail over between providers
+### Pick a provider before a job
 
-Prefer the available service with:
+Do **not** re-implement failover ranking in the agent. Ask lazyusage which
+subscription should take the next coding job:
 
-1. non-stale `api` data
-2. the highest minimum `remaining_pct`
-3. the highest `capacity_remaining` when raw headroom is similar
+```bash
+lazyusage pick --providers claude,codex --json
+# or via the local server:
+curl -s 'http://127.0.0.1:3000/pick?providers=claude,codex'
+```
+
+Response fields:
+
+- `ok` / `provider` / `reason` — one answer a launcher can consume
+- `tier` — `harvest` (soon-resetting unused quota) or `headroom`
+- `unused_at_reset` — predicted spare when history exists, else pace leftover (`max(0, capacity_remaining)`)
+- exit `0` when a provider is chosen, exit `5` when none is eligible (`ok: false`)
+
+Default candidates are `claude`, `codex`, and `google`. Pass `--providers` when
+the launcher only supports a subset (for example `claude,codex`). Pick prefers
+daemon/cache snapshots for speed; use `--refresh` for a live fetch.
+
+External launcher sketch (`agent-run`):
+
+```bash
+CHOICE=$(lazyusage pick --providers claude,codex --json)
+ok=$(echo "$CHOICE" | jq -r .ok)
+provider=$(echo "$CHOICE" | jq -r .provider)
+if [ "$ok" != "true" ]; then
+  echo "No subscription has usable quota: $(echo "$CHOICE" | jq -r .reason)" >&2
+  exit 5
+fi
+# Map lazyusage names to launcher tools: claude -> claude, codex -> codex
+agent-run --tool "$provider" "$@"
+```
 
 ### Shared local server
 
@@ -94,6 +127,7 @@ Start one server and let multiple agents read from it:
 lazyusage --serve --port 3000
 curl -s http://127.0.0.1:3000/health
 curl -s http://127.0.0.1:3000/ | jq '.services[] | {name, source, stale}'
+curl -s 'http://127.0.0.1:3000/pick?providers=claude,codex'
 ```
 
 The server is local-first and binds to `127.0.0.1` by default.

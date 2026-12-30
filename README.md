@@ -151,6 +151,8 @@ lazyusage --json --live         # continuous NDJSON stream
 lazyusage --json-only           # machine-safe: errors as JSON on stdout
 lazyusage claude --json         # single service
 lazyusage usage-check --json    # fast point-in-time check
+lazyusage pick --json           # which subscription should take the next job
+lazyusage pick --providers claude,codex --text
 ```
 
 What the text modes look like:
@@ -218,9 +220,31 @@ Important fields:
 
 Treat `remaining_pct` as the hard gate. Treat `source`, `stale`, and `error` as confidence signals.
 
+### Provider pick (`lazyusage pick`)
+
+Before starting a coding job, ask which subscription should take it. CLI and
+`GET /pick` share one implementation and return one provider plus a short reason.
+Default candidates are Claude, Codex and Google Ultra; pass `--providers` when a
+launcher only supports a subset. Selection is deterministic: skip exhausted or
+fallback data; prefer windows that reset within 6 hours with unused quota still
+left (`unused_at_reset`); otherwise take the highest unused-at-reset (predicted
+spare when history exists, else pace leftover `max(0, capacity_remaining)`).
+
+```bash
+lazyusage pick --providers claude,codex --json
+# {"ok":true,"provider":"codex","reason":"Codex weekly resets in 3h with ...","tier":"harvest",...}
+
+curl -s 'http://127.0.0.1:3000/pick?providers=claude,codex'
+```
+
+Exit `0` when a provider is chosen, exit `5` when none is eligible (`ok: false`).
+Pick prefers daemon/cache data so it is safe to call before every job; `--refresh`
+forces a live fetch. This does not launch tools — wire the result into an
+external launcher such as `agent-run --tool "$provider"`.
+
 ### Skill and prompt templates
 
-The canonical agent skill lives at [`skills/lazyusage/SKILL.md`](skills/lazyusage/SKILL.md). It covers pre-flight capacity checks, adaptive throttling, stale/fallback-aware decision making, sleep-until-reset logic, service failover, and shared local server usage for multiple agents.
+The canonical agent skill lives at [`skills/lazyusage/SKILL.md`](skills/lazyusage/SKILL.md). It covers pre-flight capacity checks, `lazyusage pick` for quota-aware provider selection, adaptive throttling, stale/fallback-aware decision making, sleep-until-reset logic, and shared local server usage for multiple agents.
 
 Copy-paste prompt templates for goal/loop agents:
 
@@ -322,6 +346,7 @@ Endpoints:
 - `GET /codex` Codex only
 - `GET /grok` Grok only
 - `GET /google` Google Ultra only
+- `GET /pick` quota-aware provider choice (`?providers=claude,codex`, optional `refresh=1`, `cached_only=1`)
 - `GET /health` server metadata
 - `GET /stream` SSE stream for all configured services
 - `GET /stream/claude` SSE stream for Claude only

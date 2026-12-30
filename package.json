@@ -26,7 +26,7 @@
     "lint": "biome check .",
     "format": "biome format . --write",
     "test:dashboard": "bash examples/dashboard/e2e/run-tests.sh",
-    "test:smoke": "bun run build && bun packages/cli/dist/cli.js --help >/dev/null && bun packages/cli/dist/cli.js usage-check --help >/dev/null"
+    "test:smoke": "bun run build && bun packages/cli/dist/cli.js --help >/dev/null && bun packages/cli/dist/cli.js usage-check --help >/dev/null && bun packages/cli/dist/cli.js pick --help >/dev/null"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.7",

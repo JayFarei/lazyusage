@@ -160,6 +160,8 @@ export enum ExitCode {
   BINARY_NOT_FOUND = 2,
   PARSE_ERROR = 3,
   TIMEOUT = 4,
+  /** `lazyusage pick` found no eligible provider among the candidates */
+  NO_CANDIDATE = 5,
 }
 
 /** Regime level for supervised capacity marks */
