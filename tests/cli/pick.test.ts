@@ -3,10 +3,15 @@
  * Uses fixture usage snapshots only — no real credentials or network.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ExitCode,
   enrichMetricsForPick,
   estimateUnusedAtReset,
+  format12hTime,
+  formatResetDate,
   type PickMetricView,
   type PickProviderInput,
   type ServiceName,
@@ -14,6 +19,11 @@ import {
 } from "lazyusage-core";
 import { executePick, formatPickText } from "../../packages/cli/src/commands/pick.js";
 import { startServer } from "../../packages/cli/src/server/index.js";
+
+const REPO_ROOT = new URL("../../", import.meta.url).pathname;
+const CLI_ENTRY = new URL("../../packages/cli/src/index.ts", import.meta.url).pathname;
+const OPENTUI_PRELOAD = new URL("../../packages/cli/node_modules/@opentui/solid/scripts/preload.ts", import.meta.url)
+  .pathname;
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -295,20 +305,125 @@ describe("lazyusage pick CLI (fixture)", () => {
   });
 
   test("spawned CLI help lists pick", async () => {
-    const proc = Bun.spawn(
-      [
-        "bun",
-        "--preload=./packages/cli/node_modules/@opentui/solid/scripts/preload.ts",
-        "packages/cli/src/index.ts",
-        "pick",
-        "--help",
-      ],
-      { cwd: "/workspace", stdout: "pipe", stderr: "pipe" },
-    );
+    const proc = Bun.spawn({
+      cmd: [Bun.argv[0], "--preload", OPENTUI_PRELOAD, CLI_ENTRY, "pick", "--help"],
+      cwd: REPO_ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     expect(exitCode).toBe(0);
     expect(stdout).toContain("--providers");
     expect(stdout).toContain("no eligible provider");
+  });
+});
+
+function resetAfterHours(hours: number): string {
+  const dt = new Date(Date.now() + hours * 3600_000);
+  if (dt.toDateString() === new Date().toDateString()) {
+    return format12hTime(dt.getHours(), dt.getMinutes());
+  }
+  return formatResetDate(dt);
+}
+
+function writeUsageCache(home: string, service: string, metrics: Record<string, unknown>): void {
+  const dir = join(home, ".cache", "lazyusage");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${service}.json`), JSON.stringify({ timestamp: Date.now() / 1000, metrics }));
+}
+
+async function spawnPick(args: string[], home: string): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  const proc = Bun.spawn({
+    cmd: [Bun.argv[0], "--preload", OPENTUI_PRELOAD, CLI_ENTRY, "pick", ...args],
+    cwd: REPO_ROOT,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: {
+      ...process.env,
+      HOME: home,
+      LAZYUSAGE_DB_PATH: join(home, "usage.db"),
+    },
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { stdout, stderr, exitCode };
+}
+
+describe("lazyusage pick CLI (cache fixtures, no credentials)", () => {
+  const homes: string[] = [];
+
+  afterEach(() => {
+    for (const home of homes) rmSync(home, { recursive: true, force: true });
+    homes.length = 0;
+  });
+
+  function isolatedHome(): string {
+    const home = mkdtempSync(join(tmpdir(), "lazyusage-pick-"));
+    homes.push(home);
+    return home;
+  }
+
+  test("harvests soon-resetting unused quota from cache", async () => {
+    const home = isolatedHome();
+    writeUsageCache(home, "claude", {
+      session: { used_pct: 20, remaining_pct: 80, resets: resetAfterHours(3) },
+      week_all: { used_pct: 20, remaining_pct: 80, resets: resetAfterHours(48) },
+      week_sonnet: { used_pct: 10, remaining_pct: 90, resets: resetAfterHours(48) },
+    });
+    writeUsageCache(home, "codex", {
+      weekly: { used_pct: 40, remaining_pct: 60, resets: resetAfterHours(2) },
+    });
+
+    const { stdout, exitCode } = await spawnPick(["--providers", "claude,codex", "--cached-only", "--json"], home);
+    expect(exitCode).toBe(0);
+    const body = JSON.parse(stdout);
+    expect(body.ok).toBe(true);
+    expect(body.provider).toBe("codex");
+    expect(body.tier).toBe("harvest");
+    expect(body.reason).toContain("resets in");
+  });
+
+  test("restricts candidates with --providers", async () => {
+    const home = isolatedHome();
+    writeUsageCache(home, "claude", {
+      session: { used_pct: 10, remaining_pct: 90, resets: resetAfterHours(4) },
+      week_all: { used_pct: 20, remaining_pct: 80, resets: resetAfterHours(72) },
+      week_sonnet: { used_pct: 20, remaining_pct: 80, resets: resetAfterHours(72) },
+    });
+    writeUsageCache(home, "codex", {
+      weekly: { used_pct: 10, remaining_pct: 90, resets: resetAfterHours(72) },
+    });
+    writeUsageCache(home, "google", {
+      session: { used_pct: 5, remaining_pct: 95, resets: resetAfterHours(4) },
+      weekly: { used_pct: 5, remaining_pct: 95, resets: resetAfterHours(72) },
+    });
+
+    const { stdout, exitCode } = await spawnPick(["--providers", "claude,codex", "--cached-only", "--json"], home);
+    expect(exitCode).toBe(0);
+    const body = JSON.parse(stdout);
+    expect(body.candidates.map((c: { provider: string }) => c.provider)).toEqual(["claude", "codex"]);
+    expect(body.provider).not.toBe("google");
+  });
+
+  test("no-candidate cache fixtures exit 5", async () => {
+    const home = isolatedHome();
+    writeUsageCache(home, "claude", {
+      session: { used_pct: 99, remaining_pct: 1, resets: resetAfterHours(1) },
+      week_all: { used_pct: 99, remaining_pct: 1, resets: resetAfterHours(24) },
+      week_sonnet: { used_pct: 99, remaining_pct: 1, resets: resetAfterHours(24) },
+    });
+    writeUsageCache(home, "codex", {
+      weekly: { used_pct: 98, remaining_pct: 2, resets: resetAfterHours(24) },
+    });
+
+    const { stdout, exitCode } = await spawnPick(["--providers", "claude,codex", "--cached-only", "--json"], home);
+    expect(exitCode).toBe(ExitCode.NO_CANDIDATE);
+    const body = JSON.parse(stdout);
+    expect(body.ok).toBe(false);
+    expect(body.provider).toBeNull();
   });
 });
 
