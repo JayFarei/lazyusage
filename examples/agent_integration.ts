@@ -5,6 +5,10 @@
  * LAZYUSAGE_CMD for repo-local development, for example:
  *
  *   LAZYUSAGE_CMD="bun run lazyusage" bun run examples/agent_integration.ts
+ *
+ * For choosing which subscription should take a new job, prefer
+ * `lazyusage pick --providers claude,codex --json` (or GET /pick) instead of
+ * re-implementing failover ranking here.
  */
 
 interface Metric {

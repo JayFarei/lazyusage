@@ -61,6 +61,9 @@ bun run lazyusage --json
 # Continuous NDJSON stream
 bun run lazyusage --json --live
 
+# Quota-aware provider pick (shared with GET /pick)
+bun run lazyusage pick --providers claude,codex --json
+
 # HTTP server
 bun run lazyusage:dev --serve --port 3000
 ```

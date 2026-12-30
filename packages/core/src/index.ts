@@ -87,6 +87,30 @@ export {
 export { parseClaudeOutput } from "./parsers/claude.js";
 export { parseCodexOutput } from "./parsers/codex.js";
 export { buildCodexMetrics, type CodexRateWindow, classifyCodexWindow } from "./parsers/codex-rate-limits.js";
+// Provider pick (quota-aware routing for launchers)
+export {
+  DEFAULT_PICK_PROVIDERS,
+  enrichMetricsForPick,
+  estimateUnusedAtReset,
+  hoursUntilReset,
+  type LoadedSnapshot,
+  type LoadPickSnapshotsOptions,
+  loadPickProviderInputs,
+  PICK_EXHAUSTED_USED_PCT,
+  PICK_HARVEST_MIN_REMAINING_PCT,
+  PICK_HARVEST_WINDOW_HOURS,
+  PICK_POLICY_SUMMARY,
+  type PickCandidateResult,
+  type PickMetricView,
+  type PickProviderInput,
+  type PickResult,
+  type PickTier,
+  type RunPickOptions,
+  runPick,
+  type SelectProviderOptions,
+  selectProvider,
+  type UnusedEstimateSource,
+} from "./pick/index.js";
 // Prediction
 export { computeDailyDeltas } from "./prediction/deltas.js";
 export { predict } from "./prediction/project.js";
